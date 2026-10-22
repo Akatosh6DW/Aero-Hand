@@ -19,6 +19,7 @@ from ml_collections import config_dict
 import mujoco
 from mujoco import mjx
 import numpy as np
+from pathlib import Path
 
 from mujoco_playground._src import mjx_env
 from mujoco_playground._src.manipulation.aero_hand import aero_hand_constants as consts
@@ -265,6 +266,33 @@ def default_config_qbr() -> config_dict.ConfigDict:
   return cfg
 
 
+def default_config_residual_prior() -> config_dict.ConfigDict:
+  """V2 cube config with a DexMV video prior as the control-space base."""
+  cfg = default_config_qbr()
+  project_root = Path(__file__).resolve().parents[7]
+  cfg.residual_prior = config_dict.create(
+      enabled=True,
+      dataset_path=str(project_root / "artifacts" / "ppo_bridge" / "demo_dataset.npz"),
+      ctrl_key="aero_prior_ctrl",
+      residual_scale=0.25,
+      loop=True,
+  )
+  return cfg
+
+
+def default_config_residual_prior_aero_direct() -> config_dict.ConfigDict:
+  """V2 cube config with DexMV video retargeted directly to Aero-Hand controls."""
+  cfg = default_config_residual_prior()
+  project_root = Path(__file__).resolve().parents[7]
+  cfg.residual_prior.dataset_path = str(
+      project_root / "artifacts" / "ppo_bridge" / "demo_dataset_aero_direct.npz"
+  )
+  cfg.residual_prior.residual_scale = 1.0
+  cfg.residual_prior.blend_alpha = 0.10
+  cfg.residual_prior.loop = False
+  return cfg
+
+
 class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
   """V2 灵犀手方块抓握任务 (force-aware, 6 通道直接关节控制)。"""
 
@@ -423,6 +451,7 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
         self._finger_contact_gids["ring"] + self._finger_contact_gids["pinky"]
     )
     self._palm_contact_gids = self._build_palm_contact_gids()
+    self._init_residual_prior()
 
   def _geom_ids_by_names(self, names: list[str]) -> list[int]:
     ids = []
@@ -525,6 +554,48 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
   def _build_taxel_weights(self) -> jax.Array:
     weights = jp.array(self._config.tactile_config.taxel_weights, dtype=jp.float32)
     return weights / (jp.sum(weights) + 1e-6)
+
+  def _init_residual_prior(self) -> None:
+    prior_cfg = getattr(self._config, "residual_prior", None)
+    self._residual_prior_enabled = bool(
+        prior_cfg is not None and getattr(prior_cfg, "enabled", False)
+    )
+    if not self._residual_prior_enabled:
+      self._residual_prior_ctrl = None
+      self._residual_prior_len = 0
+      self._residual_prior_residual_scale = 1.0
+      self._residual_prior_loop = True
+      return
+
+    dataset_path = getattr(prior_cfg, "dataset_path", "")
+    if not dataset_path:
+      raise ValueError("residual_prior.dataset_path must be set.")
+    ctrl_key = getattr(prior_cfg, "ctrl_key", "aero_prior_ctrl")
+    with np.load(dataset_path, allow_pickle=False) as dataset:
+      if ctrl_key not in dataset:
+        raise KeyError(
+            f"Residual prior key '{ctrl_key}' not found in {dataset_path}."
+        )
+      prior_ctrl = np.asarray(dataset[ctrl_key], dtype=np.float32)
+    if prior_ctrl.ndim != 2 or prior_ctrl.shape[1] != self.mjx_model.nu:
+      raise ValueError(
+          "Residual prior ctrl must have shape (T, nu), got "
+          f"{prior_ctrl.shape} for nu={self.mjx_model.nu}."
+      )
+    prior_ctrl = np.clip(
+        prior_ctrl,
+        np.asarray(self.mj_model.actuator_ctrlrange[:, 0], dtype=np.float32),
+        np.asarray(self.mj_model.actuator_ctrlrange[:, 1], dtype=np.float32),
+    )
+    self._residual_prior_ctrl = jp.asarray(prior_ctrl, dtype=jp.float32)
+    self._residual_prior_len = int(prior_ctrl.shape[0])
+    self._residual_prior_residual_scale = float(
+        getattr(prior_cfg, "residual_scale", 0.25)
+    )
+    self._residual_prior_blend_alpha = float(
+        getattr(prior_cfg, "blend_alpha", 1.0)
+    )
+    self._residual_prior_loop = bool(getattr(prior_cfg, "loop", True))
 
   def _get_tactile_obs_dim(self) -> int:
     if bool(self._config.tactile_config.use_pooled_obs):
@@ -643,6 +714,9 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
         "perturbation_force": jp.zeros(3, dtype=jp.float32),  # current external force on cube
         "orientation_flip_force": jp.zeros(3, dtype=jp.float32),
     }
+    if self._residual_prior_enabled:
+      info["prior_step"] = jp.array(0, dtype=jp.int32)
+      info["prior_ctrl"] = self._residual_prior_ctrl[0]
 
     metrics = {}
     for k in self._config.reward_config.scales.keys():
@@ -666,8 +740,9 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
   def step(self, state: mjx_env.State, action: jax.Array) -> mjx_env.State:
     action = self._stabilize_action(action)
     action_scale = jp.array(self._config.action_scale, dtype=jp.float32)
+    base_ctrl, action = self._apply_residual_prior(state, action)
     motor_targets = jp.clip(
-        self._default_ctrl + action * action_scale,
+        base_ctrl + action * action_scale,
         self._ctrl_lowers,
         self._ctrl_uppers,
     )
@@ -789,6 +864,15 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
     info["orientation_flip_force"] = flip_force
     info["last_last_act"] = state.info["last_act"]
     info["last_act"] = action
+    if self._residual_prior_enabled:
+      prior_step = state.info["prior_step"]
+      next_step = prior_step + 1
+      if self._residual_prior_loop:
+        next_step = next_step % self._residual_prior_len
+      else:
+        next_step = jp.minimum(next_step, self._residual_prior_len - 1)
+      info["prior_step"] = next_step
+      info["prior_ctrl"] = base_ctrl
 
     def _handle_nonfinite(_):
       return self._make_nonfinite_failure_state(
@@ -874,6 +958,22 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
     if max_abs_action >= 1.0:
       return action
     return jp.clip(action, -max_abs_action, max_abs_action)
+
+  def _apply_residual_prior(
+      self, state: mjx_env.State, action: jax.Array,
+  ) -> tuple[jax.Array, jax.Array]:
+    if not self._residual_prior_enabled:
+      return self._default_ctrl, action
+    prior_step = state.info["prior_step"]
+    if self._residual_prior_loop:
+      prior_step = prior_step % self._residual_prior_len
+    else:
+      prior_step = jp.minimum(prior_step, self._residual_prior_len - 1)
+    prior_ctrl = self._residual_prior_ctrl[prior_step]
+    blend_alpha = jp.asarray(self._residual_prior_blend_alpha, dtype=jp.float32)
+    base_ctrl = self._default_ctrl * (1.0 - blend_alpha) + prior_ctrl * blend_alpha
+    residual_action = action * self._residual_prior_residual_scale
+    return base_ctrl, residual_action
 
   def _stabilize_motor_targets(
       self, motor_targets: jax.Array, last_targets: jax.Array,
@@ -1863,6 +1963,42 @@ class CubeGraspV2ForceCapsuleBottlePalmQbr(CubeGraspV2ForceCoacdQbr):
     self._pre_grasp_pose = self._apply_passive_joint_couplings(self._pre_grasp_pose)
     self._lifted_grasp_pose = self._apply_passive_joint_couplings(
         self._lifted_grasp_pose
+    )
+
+
+class CubeGraspV2ForceCapsuleBottlePalmQbrResidualPrior(
+    CubeGraspV2ForceCapsuleBottlePalmQbr
+):
+  """Aero-Hand V2 cube grasp where PPO outputs residuals over a DexMV prior."""
+
+  def __init__(
+      self,
+      config: config_dict.ConfigDict = default_config_residual_prior(),
+      config_overrides: Optional[Dict[str, Union[str, int, list[Any]]]] = None,
+      xml_path: Optional[str] = None,
+  ):
+    super().__init__(
+        config=config,
+        config_overrides=config_overrides,
+        xml_path=xml_path,
+    )
+
+
+class CubeGraspV2ForceCapsuleBottlePalmQbrResidualPriorAeroDirect(
+    CubeGraspV2ForceCapsuleBottlePalmQbr
+):
+  """Aero-Hand V2 cube grasp with DexMV video retargeted to Aero controls."""
+
+  def __init__(
+      self,
+      config: config_dict.ConfigDict = default_config_residual_prior_aero_direct(),
+      config_overrides: Optional[Dict[str, Union[str, int, list[Any]]]] = None,
+      xml_path: Optional[str] = None,
+  ):
+    super().__init__(
+        config=config,
+        config_overrides=config_overrides,
+        xml_path=xml_path,
     )
 
 

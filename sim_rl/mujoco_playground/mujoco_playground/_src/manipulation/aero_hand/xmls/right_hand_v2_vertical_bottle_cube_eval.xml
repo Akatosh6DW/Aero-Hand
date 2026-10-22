@@ -1,5 +1,5 @@
 <mujoco model="Lingxi_Hand_V2_Right">
-  <compiler angle="radian" meshdir="/home/ll/SRTP/Aero-Hand/handinformation/URDF/右/qbr/meshes/" />
+  <compiler angle="radian" />
   <option timestep="0.01" integrator="Euler" iterations="20" ls_iterations="20">
     <flag eulerdamp="disable" />
   </option>

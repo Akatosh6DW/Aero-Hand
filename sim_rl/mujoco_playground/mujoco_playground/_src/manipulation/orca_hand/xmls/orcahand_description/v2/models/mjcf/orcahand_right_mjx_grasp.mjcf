@@ -1,0 +1,27 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="orcahand_right_mjx_grasp">
+  <default>
+    <geom condim="4" friction="1.4 0.02 0.003" solref="0.008 1" solimp="0.92 0.98 0.002" />
+    <joint type="hinge" limited="true" damping="0.08" armature="0.001" frictionloss="0.0005" />
+    <position ctrllimited="true" forcelimited="true" forcerange="-3 3" kp="7.0" kv="0.08" />
+  </default>
+  <actuator>
+    <position name="right_wrist_actuator" joint="right_wrist" ctrlrange="-1.1344640137963142 0.6108652381980153" />
+    <position name="right_p-abd_actuator" joint="right_p-abd" ctrlrange="-0.5235987755982988 0.5235987755982988" />
+    <position name="right_p-mcp_actuator" joint="right_p-mcp" ctrlrange="-0.4363323129985824 1.7453292519943295" />
+    <position name="right_p-pip_actuator" joint="right_p-pip" ctrlrange="-0.2617993877991494 1.8675022996339325" />
+    <position name="right_r-abd_actuator" joint="right_r-abd" ctrlrange="-0.47123889803846897 0.47123889803846897" />
+    <position name="right_r-mcp_actuator" joint="right_r-mcp" ctrlrange="-0.4363323129985824 1.7453292519943295" />
+    <position name="right_r-pip_actuator" joint="right_r-pip" ctrlrange="-0.2617993877991494 1.8675022996339325" />
+    <position name="right_m-abd_actuator" joint="right_m-abd" ctrlrange="-0.47123889803846897 0.47123889803846897" />
+    <position name="right_m-mcp_actuator" joint="right_m-mcp" ctrlrange="-0.4363323129985824 1.7453292519943295" />
+    <position name="right_m-pip_actuator" joint="right_m-pip" ctrlrange="-0.2617993877991494 1.8675022996339325" />
+    <position name="right_i-abd_actuator" joint="right_i-abd" ctrlrange="-0.4363323129985824 0.5235987755982988" />
+    <position name="right_i-mcp_actuator" joint="right_i-mcp" ctrlrange="-0.4363323129985824 1.7453292519943295" />
+    <position name="right_i-pip_actuator" joint="right_i-pip" ctrlrange="-0.2617993877991494 1.8675022996339325" />
+    <position name="right_t-cmc_actuator" joint="right_t-cmc" ctrlrange="-0.7853981633974483 0.5759586531581288" />
+    <position name="right_t-abd_actuator" joint="right_t-abd" ctrlrange="-0.3141592653589793 0.9599310885968813" />
+    <position name="right_t-mcp_actuator" joint="right_t-mcp" ctrlrange="-0.4363323129985824 1.7453292519943295" />
+    <position name="right_t-pip_actuator" joint="right_t-pip" ctrlrange="-0.2617993877991494 1.8675022996339325" />
+  </actuator>
+</mujoco>

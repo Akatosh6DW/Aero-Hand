@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="orcahand_mjx_grasp_options">
+  <compiler angle="radian" eulerseq="XYZ" />
+  <option timestep="0.01" integrator="implicitfast" cone="pyramidal" iterations="8" ls_iterations="8" />
+  <default>
+    <geom condim="4" friction="1.4 0.02 0.003" solref="0.008 1" solimp="0.92 0.98 0.002" />
+    <joint type="hinge" limited="true" damping="0.08" armature="0.001" frictionloss="0.0005" />
+    <position ctrllimited="true" forcelimited="true" forcerange="-3 3" kp="7.0" kv="0.08" />
+  </default>
+</mujoco>

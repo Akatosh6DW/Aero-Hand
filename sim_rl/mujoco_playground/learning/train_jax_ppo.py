@@ -136,6 +136,10 @@ _IGNORE_CHECKPOINT_ENV_CONFIG = flags.DEFINE_boolean(
     False,
     "Restore checkpoint weights without merging the checkpoint env config.",
 )
+_ENV_CONFIG_JSON = flags.DEFINE_string(
+    "env_config_json", None,
+    "JSON environment overrides applied after checkpoint config loading.",
+)
 _SUFFIX = flags.DEFINE_string("suffix", None, "Suffix for the experiment name")
 _PLAY_ONLY = flags.DEFINE_boolean(
     "play_only", False, "If true, only play with the model and do not train"
@@ -526,6 +530,11 @@ def main(argv):
         env_cfg = _merge_config_dict(env_cfg, saved_env_cfg)
         env_cfg["impl"] = _IMPL.value
         print(f"Merged checkpoint env config from: {config_path}")
+
+  if _ENV_CONFIG_JSON.value:
+    with open(_ENV_CONFIG_JSON.value, "r", encoding="utf-8") as fp:
+      env_cfg = _merge_config_dict(env_cfg, json.load(fp))
+    print(f"Applied environment overrides from: {_ENV_CONFIG_JSON.value}")
 
   ppo_params = get_rl_config(_ENV_NAME.value)
   if _LOAD_CHECKPOINT_PATH.value is not None:

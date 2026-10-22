@@ -236,6 +236,8 @@ def brax_ppo_config(
       "AeroCubeGraspV2ForceCoacd",
       "AeroCubeGraspV2ForceCoacdQbr",
       "AeroCubeGraspV2ForceCapsuleBottlePalmQbr",
+      "AeroCubeGraspV2ForceCapsuleBottlePalmQbrResidualPrior",
+      "AeroCubeGraspV2ForceCapsuleBottlePalmQbrResidualPriorAeroDirect",
   ):
     # V2 灵犀手: 6 通道直接关节控制, efc_force 触觉
     rl_config.num_timesteps = 300_000_000
@@ -271,6 +273,49 @@ def brax_ppo_config(
     rl_config.network_factory = config_dict.create(
         policy_hidden_layer_sizes=(128, 128),
         value_hidden_layer_sizes=(128, 128),
+        policy_obs_key="state",
+        value_obs_key="privileged_state",
+    )
+  elif env_name in ("OrcaHandPoseTrack", "OrcaHandDexMVResidualPoseTrack"):
+    # ORCA v2: 17-channel position-control hand.
+    # Mesh collision is heavier than Aero's capsule hand, so default env count
+    # is conservative; smoke scripts can override it lower.
+    rl_config.num_timesteps = 50_000_000
+    rl_config.num_evals = 10
+    rl_config.num_minibatches = 16
+    rl_config.unroll_length = 20
+    rl_config.num_updates_per_batch = 4
+    rl_config.discounting = 0.97
+    rl_config.learning_rate = 3e-4
+    rl_config.entropy_cost = 1e-2
+    rl_config.num_envs = 1024
+    rl_config.num_eval_envs = 64
+    rl_config.batch_size = 256
+    rl_config.num_resets_per_eval = 1
+    rl_config.network_factory = config_dict.create(
+        policy_hidden_layer_sizes=(256, 256),
+        value_hidden_layer_sizes=(256, 256),
+        policy_obs_key="state",
+        value_obs_key="privileged_state",
+    )
+  elif env_name in ("OrcaCubeGrasp", "OrcaCubeGraspDexMVResidual"):
+    # ORCA cube grasp uses simplified proxy collisions. Default is sized for
+    # controlled short probes; long runs should override num_timesteps.
+    rl_config.num_timesteps = 50_000_000
+    rl_config.num_evals = 10
+    rl_config.num_minibatches = 8
+    rl_config.unroll_length = 20
+    rl_config.num_updates_per_batch = 2
+    rl_config.discounting = 0.98
+    rl_config.learning_rate = 3e-4
+    rl_config.entropy_cost = 1e-2
+    rl_config.num_envs = 512
+    rl_config.num_eval_envs = 64
+    rl_config.batch_size = 256
+    rl_config.num_resets_per_eval = 1
+    rl_config.network_factory = config_dict.create(
+        policy_hidden_layer_sizes=(256, 256),
+        value_hidden_layer_sizes=(256, 256),
         policy_obs_key="state",
         value_obs_key="privileged_state",
     )

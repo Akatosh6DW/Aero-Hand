@@ -9,26 +9,60 @@
   - 无图形界面时自动导出离屏预览图。
 
 常用运行方式:
-  cd /home/ll/SRTP/Aero-Hand
+  cd /home/ll/SRTP/DEXMV-PPO
+  conda activate aero_rl
 
-  # 默认打开 can 场景，只显示 STL 外观
-  /home/ll/miniconda3/envs/aero_rl/bin/python view.py
+  # 默认打开精细 Orca + cube，手心视角，可通过 Control 控制手指
+  python Aero-Hand/view.py
+
+  # 仅静态检查模型，不推进物理仿真
+  python Aero-Hand/view.py --static
 
   # 只看真实碰撞体
-  /home/ll/miniconda3/envs/aero_rl/bin/python view.py --mode collision
+  python Aero-Hand/view.py --mode collision
 
   # STL + 碰撞体叠加显示
-  /home/ll/miniconda3/envs/aero_rl/bin/python view.py --mode overlay
+  python Aero-Hand/view.py --mode overlay
 
   # 指定场景 / 相机 / 显示 site
-  /home/ll/miniconda3/envs/aero_rl/bin/python view.py --scene can_330ml --mode overlay --camera side --show-sites
+  python Aero-Hand/view.py --scene can_330ml --mode overlay --camera side --show-sites
+
+快速配置（修改后需关闭窗口、重新运行）:
+  - SCENE_NAME: 切换手型/物体场景；可选名称见下面 SCENE_PRESETS。
+    orca_fine=精细 Orca+方块，cube_v2=Aero+方块，can_330ml=Aero+圆柱。
+  - --mode visual / collision / overlay: 外观 / 碰撞体 / 叠加显示。
+  - --pose reset / video-end: 精细 Orca 的任务起始姿态 / 参考轨迹末帧。
+  - ZERO_GRAVITY_FOR_VIEW: 临时关闭重力，不修改训练模型。
+  - INTERACTIVE_STEP_PHYSICS=False 或 --static: 启动时暂停。
+
+窗口快捷键（先点击三维画面，退出数值输入框）:
+  - 空格: 暂停 / 继续物理仿真；Control 目标只有在运行时才会驱动手指。
+  - 2: STL 外观显示开关；3: 碰撞体显示开关；两者都开就是叠加。
+    这是显示分组切换，不会更换手型，也不会禁用物理碰撞。
+  - 调整物体位置: 先空格暂停，双击选中物体，再 Ctrl+鼠标右键拖动平移；
+    Ctrl+鼠标左键拖动旋转，配合 Shift 改变拖动方向。
+  - 不按 Ctrl 时: 左键拖动旋转视角，右键拖动平移视角，滚轮缩放。
+  - Tab / Shift+Tab: 隐藏或显示左 / 右侧面板。
+  - [ / ]: 切换 XML 相机；Esc: 回到自由相机；F1: MuJoCo 原生帮助。
+  - I / L: 原生惯量 / additive 渲染开关，不是移动物体快捷键。
 
 注意:
-  - 交互窗口里的键盘行为主要沿用 MuJoCo viewer 自带快捷键，例如 `I` 会切换 inertia 可视化，`L` 会切换 additive 渲染。
+  - 拖动物体只改变本次查看状态，不会自动保存为下次启动或训练的初始位置。
+    Aero 场景由 XML/home 关键帧初始化；orca_fine 由 ORCA_FINE_REFERENCE
+    和 task_packet 初始化。不能只改 XML 的 body pos 就期待训练同步改变。
+  - 旧版 INITIAL_POSE=open/pregrasp/thumb_max 是 Aero 专用关节预设，
+    不能直接用于关节命名和自由度不同的 Orca；当前未移植这组旧预设。
+  - 本脚本用 passive viewer；空格由脚本处理，原生 Simulation 播放按钮、
+    方向键单步/回退不等同于脚本循环控制。显示快捷键遵循 MuJoCo 3.5：
+    https://github.com/google-deepmind/mujoco/blob/3.5.0/simulate/simulate.cc
 """
 
 import argparse
+import hashlib
+import json
 import os
+import queue
+import sys
 import time
 from pathlib import Path
 
@@ -46,7 +80,50 @@ XML_ROOT = (
     / "aero_hand"
     / "xmls"
 )
+ORCA_XML_ROOT = (
+    REPO_ROOT
+    / "sim_rl"
+    / "mujoco_playground"
+    / "mujoco_playground"
+    / "_src"
+    / "manipulation"
+    / "orca_hand"
+    / "xmls"
+    / "orcahand_description"
+    / "v2"
+)
 PREVIEW_DIR = REPO_ROOT / "v2_iteration_docs" / "scene_previews"
+PROJECT_ROOT = REPO_ROOT.parent
+ORCA_FINE_XML = PROJECT_ROOT / "artifacts/orca_collision_refit/O20_hic53_elliptic/cube.xml"
+ORCA_FINE_REFERENCE = PROJECT_ROOT / "artifacts/orca_cube_acquisition/E01_flex50_refinement/candidate_reference.npz"
+
+
+def _resolve_fine_inputs(model, reference, project=PROJECT_ROOT):
+    """Use the published scene/reference pair when local experiment history is absent."""
+    if model.is_file() and reference.is_file():
+        return model, reference
+    release = project / "release"
+    manifest_path = release / "manifest.json"
+    if not manifest_path.is_file():
+        return model, reference
+    manifest = json.loads(manifest_path.read_text())
+    case = next(entry for entry in manifest["inventory"]["evaluations"]
+                if entry["group"] == "cube_S04")
+    paths = (manifest["portable_scenes"][case["inputs"]["model"]]["file"],
+             manifest["blobs"][case["inputs"]["reference"]])
+    resolved = []
+    for relative in paths:
+        path = (release / relative).resolve()
+        if not path.is_relative_to(release.resolve()):
+            raise ValueError("Published viewer input escapes release directory")
+        expected = manifest["files"][relative]["sha256"]
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise ValueError("Published viewer input hash mismatch: " + relative)
+        resolved.append(path)
+    return tuple(resolved)
+
+
+ORCA_FINE_XML, ORCA_FINE_REFERENCE = _resolve_fine_inputs(ORCA_FINE_XML, ORCA_FINE_REFERENCE)
 
 WORLD_GROUP = 0
 OBJECT_GROUP = 1
@@ -54,13 +131,19 @@ VISUAL_GROUP = 2
 COLLISION_GROUP = 3
 SITE_GROUP = 4
 
-# 直接运行 `python view.py` 时默认打开 330ml sleek can 场景。
+# 直接运行时默认打开当前精细 Orca 抓取场景，并启用物理仿真和 Control 控制。
 SCENE_PRESETS = {
     "cube_v2": XML_ROOT / "scene_mjx_grasp_v2_coacd.xml",
     "bottle_550ml": XML_ROOT / "scene_mjx_grasp_bottle_550ml.xml",
     "can_330ml": XML_ROOT / "scene_mjx_grasp_can_330ml.xml",
+    "orca_right": ORCA_XML_ROOT / "scene_right.xml",
+    "orca_left": ORCA_XML_ROOT / "scene_left.xml",
+    "orca_combined": ORCA_XML_ROOT / "scene_combined.xml",
+    "orca_right_mjx_pose": ORCA_XML_ROOT / "scene_right_mjx_pose.xml",
+    "orca_right_mjx_grasp_cube": ORCA_XML_ROOT / "scene_right_mjx_grasp_cube.xml",
+    "orca_fine": ORCA_FINE_XML,
 }
-SCENE_NAME = "can_330ml"
+SCENE_NAME = "orca_fine"
 
 # 仅用于可视化排查：将重力临时置零，方便检查初始相对位置。
 ZERO_GRAVITY_FOR_VIEW = False
@@ -73,7 +156,8 @@ INTERACTIVE_STEP_PHYSICS = True
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Open Aero-Hand scenes in MuJoCo. By default this shows the STL "
+            "Open Aero-Hand scenes in MuJoCo. By default this opens the fine "
+            "Orca cube scene with physics enabled in a palm view and shows the STL "
             "appearance only; use --mode collision to inspect the real "
             "physical collision geoms."
         )
@@ -100,7 +184,83 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Also show MuJoCo sites such as grasp references.",
     )
+    parser.add_argument(
+        "--preview-only",
+        action="store_true",
+        help="Save the headless preview image and do not open an interactive viewer.",
+    )
+    parser.add_argument("--pose", choices=("reset", "video-end"), default="reset",
+                        help="Fine Orca: actual task reset or refined reference endpoint.")
+    physics = parser.add_mutually_exclusive_group()
+    physics.add_argument("--simulate", dest="simulate", action="store_true",
+                         help="Enable physics and actuator controls (default).")
+    physics.add_argument("--static", dest="simulate", action="store_false",
+                         help="Inspect geometry without advancing physics.")
+    parser.set_defaults(simulate=True)
     return parser.parse_args()
+
+
+def load_fine_orca(pose="reset"):
+    """Use the training physics verbatim and add massless CAD visuals only."""
+    sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+    sys.path.insert(0, str(REPO_ROOT / "sim_rl/mujoco_playground"))
+    from inspect_orca_mesh_alignment import build_overlay
+    from diagnose_orca_grasp import model_indices
+    from orca_hic53_env import task_packet
+
+    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    model, report = build_overlay(ORCA_FINE_XML, PREVIEW_DIR / "orca_fine_overlay.xml")
+    packet = task_packet(model, ORCA_FINE_REFERENCE)
+    with np.load(ORCA_FINE_REFERENCE) as ref:
+        control = ref["initial_ctrl"] if pose == "reset" else ref["ctrl"][-1]
+    qids, cube_id, _ = model_indices(model)
+    data = mujoco.MjData(model)
+    data.qpos[qids] = control
+    data.ctrl[:] = control
+    data.qpos[cube_id:cube_id + 7] = np.r_[packet["object_position"], packet["object_quaternion"]]
+    data.mocap_pos[0] = packet["object_position"] + [0, 0, packet["lowest_z"] - .004]
+    mujoco.mj_forward(model, data)
+    report.update(model_sha256=hashlib.sha256(ORCA_FINE_XML.read_bytes()).hexdigest(),
+                  reference=str(ORCA_FINE_REFERENCE), pose=pose,
+                  reference_sha256=hashlib.sha256(ORCA_FINE_REFERENCE.read_bytes()).hexdigest(),
+                  timestep=float(model.opt.timestep), cone=int(model.opt.cone),
+                  gravity=model.opt.gravity.tolist(), ctrl=control.tolist(),
+                  object_extents_m=packet["object_extents_m"].tolist(),
+                  physical_geoms=int(np.count_nonzero(model.geom_contype)),
+                  note="Static geometry acceptance; not a successful policy replay.")
+    physics = dict(solver_iterations=int(model.opt.iterations), impedance_ratio=float(model.opt.impratio),
+                   actuator_ctrlrange=model.actuator_ctrlrange.tolist(),
+                   actuator_gainprm=model.actuator_gainprm.tolist(),
+                   actuator_biasprm=model.actuator_biasprm.tolist(),
+                   physical_geoms=[dict(name=model.geom(i).name, type=int(model.geom_type[i]),
+                                        size=model.geom_size[i].tolist(), pos=model.geom_pos[i].tolist(),
+                                        quat=model.geom_quat[i].tolist(), friction=model.geom_friction[i].tolist(),
+                                        solref=model.geom_solref[i].tolist(), solimp=model.geom_solimp[i].tolist(),
+                                        contype=int(model.geom_contype[i]), conaffinity=int(model.geom_conaffinity[i]))
+                                   for i in range(model.ngeom) if model.geom_contype[i] != 0])
+    parameters = PREVIEW_DIR / "orca_fine_physics_parameters.json"
+    parameters.write_text(json.dumps(physics, indent=2) + "\n")
+    report["physics_parameters"] = str(parameters)
+    (PREVIEW_DIR / "orca_fine_model_report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=2))
+    return model, data
+
+
+def _save_fine_palm_preview(model, data, mode, pose):
+    """Render the actual triangles and collision solids, not projected hulls."""
+    from PIL import Image
+    camera = mujoco.MjvCamera()
+    camera.azimuth, camera.elevation, camera.distance = 225, -18, .38
+    camera.lookat[:] = [.035, .025, .245]
+    model.vis.global_.offwidth, model.vis.global_.offheight = 960, 720
+    with mujoco.Renderer(model, 720, 960) as renderer:
+        renderer.update_scene(data, camera, scene_option=_make_scene_option(mode, False))
+        pixels = renderer.render().copy()
+    if pixels.std() < 5:
+        raise ValueError("Blank fine-hand render")
+    target = PREVIEW_DIR / f"orca_fine_{pose}_{mode}_palm.png"
+    Image.fromarray(pixels).save(target)
+    print(f"Fine mesh palm preview: {target}")
 
 
 def _select_xml_path(scene_name: str) -> Path:
@@ -186,6 +346,22 @@ def _mode_shows_group(display_mode: str, geom_group: int, show_sites: bool) -> b
     if geom_group == SITE_GROUP:
         return show_sites
     return True
+
+
+def _auto_group_ungrouped_geoms(model: mujoco.MjModel) -> None:
+    """Make imported ORCA-like scenes readable in visual/collision modes."""
+    if np.any(model.geom_group > OBJECT_GROUP):
+        return
+
+    plane_type = int(mujoco.mjtGeom.mjGEOM_PLANE)
+    for geom_id in range(model.ngeom):
+        if int(model.geom_type[geom_id]) == plane_type:
+            model.geom_group[geom_id] = WORLD_GROUP
+            continue
+        if int(model.geom_contype[geom_id]) == 0 and int(model.geom_conaffinity[geom_id]) == 0:
+            model.geom_group[geom_id] = VISUAL_GROUP
+        else:
+            model.geom_group[geom_id] = COLLISION_GROUP
 
 
 def _is_tip_collision(geom_name: str | None) -> bool:
@@ -436,6 +612,28 @@ def _sample_geom_surface(geom_type: int, size: np.ndarray) -> np.ndarray:
     )
 
 
+def _geom_local_surface_points(model: mujoco.MjModel, geom_id: int) -> np.ndarray:
+    geom_type = int(model.geom_type[geom_id])
+    mesh_type = int(mujoco.mjtGeom.mjGEOM_MESH)
+    if geom_type != mesh_type:
+        return _sample_geom_surface(geom_type, np.array(model.geom_size[geom_id], dtype=float))
+
+    mesh_id = int(model.geom_dataid[geom_id])
+    if mesh_id < 0:
+        return _sample_geom_surface(geom_type, np.array(model.geom_size[geom_id], dtype=float))
+
+    start = int(model.mesh_vertadr[mesh_id])
+    count = int(model.mesh_vertnum[mesh_id])
+    if count <= 0:
+        return _sample_geom_surface(geom_type, np.array(model.geom_size[geom_id], dtype=float))
+
+    vertices = np.array(model.mesh_vert[start: start + count], dtype=float)
+    if count > 1200:
+        stride = int(np.ceil(count / 1200))
+        vertices = vertices[::stride]
+    return vertices
+
+
 def _free_camera_focus_bounds(
     model: mujoco.MjModel,
     data: mujoco.MjData,
@@ -458,10 +656,7 @@ def _free_camera_focus_bounds(
 
         center = np.array(data.geom_xpos[geom_id], dtype=float)
         rotation = np.array(data.geom_xmat[geom_id], dtype=float).reshape(3, 3)
-        local_points = _sample_geom_surface(
-            geom_type,
-            np.array(model.geom_size[geom_id], dtype=float),
-        )
+        local_points = _geom_local_surface_points(model, geom_id)
         points.append(center + local_points @ rotation.T)
 
     if not points:
@@ -543,10 +738,7 @@ def _save_headless_preview(
         geom_type = int(model.geom_type[geom_id])
         center = np.array(data.geom_xpos[geom_id], dtype=float)
         rotation = np.array(data.geom_xmat[geom_id], dtype=float).reshape(3, 3)
-        local_points = _sample_geom_surface(
-            geom_type,
-            np.array(model.geom_size[geom_id], dtype=float),
-        )
+        local_points = _geom_local_surface_points(model, geom_id)
         world_points = center + local_points @ rotation.T
         color, alpha = _geom_color(
             body_name, geom_name, geom_type, geom_group, display_mode
@@ -650,12 +842,18 @@ def _launch_viewer(
     display_mode: str,
     camera_name: str,
     show_sites: bool,
+    static: bool = False,
+    palm: bool = False,
 ) -> None:
     from mujoco import viewer as mujoco_viewer
 
+    # Viewer callbacks run on the UI thread; handle simulation changes here.
+    key_events = queue.SimpleQueue()
+    paused = static or not INTERACTIVE_STEP_PHYSICS
     opt = _make_scene_option(display_mode, show_sites)
     with mujoco_viewer.launch_passive(
-        model, data, show_left_ui=True, show_right_ui=True
+        model, data, show_left_ui=True, show_right_ui=True,
+        key_callback=key_events.put,
     ) as viewer:
         with viewer.lock():
             viewer.opt.geomgroup[:] = opt.geomgroup
@@ -668,16 +866,34 @@ def _launch_viewer(
                     display_mode=display_mode,
                     show_sites=show_sites,
                 )
+                if palm:
+                    viewer.cam.azimuth = 225
+                    viewer.cam.elevation = -18
+                    viewer.cam.lookat[:] = [.035, .025, .245]
+                    viewer.cam.distance = .38
             else:
                 viewer.cam.type = mujoco.mjtCamera.mjCAMERA_FIXED
                 viewer.cam.fixedcamid = _camera_id(model, camera_name)
 
         while viewer.is_running():
-            if INTERACTIVE_STEP_PHYSICS:
-                mujoco.mj_step(model, data)
-            else:
-                mujoco.mj_forward(model, data)
             viewer.sync()
+            with viewer.lock():
+                while True:
+                    try:
+                        keycode = key_events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if keycode == ord(" "):
+                        paused = not paused
+                        viewer.perturb.active = 0
+                        data.xfrc_applied[:] = 0
+                        print("仿真已暂停，可选中并拖动物体" if paused else "仿真继续")
+                if paused:
+                    # Passive sync applies forces, not poses, to dynamic bodies.
+                    mujoco.mjv_applyPerturbPose(model, data, viewer.perturb, 1)
+                    mujoco.mj_forward(model, data)
+                else:
+                    mujoco.mj_step(model, data)
             time.sleep(1.0 / 60.0)
 
 
@@ -694,23 +910,29 @@ def main() -> None:
     print(f"🎛️ 显示模式: {args.mode}")
 
     try:
-        model = mujoco.MjModel.from_xml_path(xml_path.name)
+        fine = args.scene == "orca_fine"
+        if fine:
+            model, data = load_fine_orca(args.pose)
+        else:
+            model = mujoco.MjModel.from_xml_path(xml_path.name)
+            data = mujoco.MjData(model)
+            _apply_home_keyframe(model, data)
+        _auto_group_ungrouped_geoms(model)
         _apply_display_mode_to_model(model, args.mode)
         if ZERO_GRAVITY_FOR_VIEW:
             model.opt.gravity[:] = 0.0
             print("🔧 已启用零重力可视化模式: gravity =", model.opt.gravity)
 
-        data = mujoco.MjData(model)
-        _apply_home_keyframe(model, data)
         mujoco.mj_forward(model, data)
-        _equilibrate_ctrl(model, data)
+        if not fine:
+            _equilibrate_ctrl(model, data)
         mujoco.mj_forward(model, data)
 
-        if AUTO_EQUILIBRATE_CTRL:
+        if AUTO_EQUILIBRATE_CTRL and not fine:
             print("🔧 已启用控制目标平衡模式，初始状态应保持静态")
 
         _print_object_relative_pose(model, data)
-        if _has_interactive_display():
+        if _has_interactive_display() and not args.preview_only:
             print("✅ 加载成功！检测到图形环境，正在打开 MuJoCo 窗口")
             _launch_viewer(
                 model,
@@ -718,6 +940,8 @@ def main() -> None:
                 display_mode=args.mode,
                 camera_name=args.camera,
                 show_sites=args.show_sites,
+                static=not args.simulate,
+                palm=fine,
             )
             return
 
@@ -728,11 +952,15 @@ def main() -> None:
             display_mode=args.mode,
             show_sites=args.show_sites,
         )
+        if fine:
+            _save_fine_palm_preview(model, data, args.mode, args.pose)
         print("✅ 加载成功！当前无 DISPLAY，已自动切换到离屏预览模式")
         print(f"🖼️ 预览图已保存到: {preview_path}")
     except Exception as exc:
         print(f"\n❌ MuJoCo 引擎报错了: {exc}")
         print("💡 提示：如果报 mesh/assets 路径错误，优先检查 XML 中的 include 与 meshdir。")
+        if args.scene == "orca_fine":
+            raise
 
 
 if __name__ == "__main__":

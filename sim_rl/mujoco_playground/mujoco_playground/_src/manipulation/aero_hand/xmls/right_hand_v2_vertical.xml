@@ -6,7 +6,7 @@
      每指 2 段 (近端+远端)，拇指 3 段，6 通道直接关节驱动
      ================================================================ -->
 <mujoco model="Lingxi_Hand_V2_Right">
-  <compiler angle="radian" meshdir="/home/ll/SRTP/Aero-Hand/handinformation/URDF/右/qbr/meshes/"/>
+  <compiler angle="radian"/>
 
   <option timestep="0.01" integrator="Euler" iterations="12" ls_iterations="16">
     <flag eulerdamp="disable"/>

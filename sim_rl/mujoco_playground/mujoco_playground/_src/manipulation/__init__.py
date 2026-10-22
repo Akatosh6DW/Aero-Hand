@@ -34,6 +34,8 @@ from mujoco_playground._src.manipulation.aero_hand import grasp_can_v2_force as 
 from mujoco_playground._src.manipulation.aero_hand import grasp_cube_hw6_force as aero_hand_grasp_cube_hw6_force
 from mujoco_playground._src.manipulation.aero_hand import grasp_cube_v2_force as aero_hand_grasp_cube_v2_force
 from mujoco_playground._src.manipulation.aero_hand import rotate_z as aero_hand_rotate_z
+from mujoco_playground._src.manipulation.orca_hand import grasp_cube as orca_hand_grasp_cube
+from mujoco_playground._src.manipulation.orca_hand import pose_tracking as orca_hand_pose_tracking
 
 _envs = {
     "AlohaHandOver": aloha_handover.HandOver,
@@ -55,8 +57,14 @@ _envs = {
     "AeroCubeGraspV2ForceCoacd": aero_hand_grasp_cube_v2_force.CubeGraspV2ForceCoacd,
     "AeroCubeGraspV2ForceCoacdQbr": aero_hand_grasp_cube_v2_force.CubeGraspV2ForceCoacdQbr,
     "AeroCubeGraspV2ForceCapsuleBottlePalmQbr": aero_hand_grasp_cube_v2_force.CubeGraspV2ForceCapsuleBottlePalmQbr,
+    "AeroCubeGraspV2ForceCapsuleBottlePalmQbrResidualPrior": aero_hand_grasp_cube_v2_force.CubeGraspV2ForceCapsuleBottlePalmQbrResidualPrior,
+    "AeroCubeGraspV2ForceCapsuleBottlePalmQbrResidualPriorAeroDirect": aero_hand_grasp_cube_v2_force.CubeGraspV2ForceCapsuleBottlePalmQbrResidualPriorAeroDirect,
     "AeroBottleGraspV2Force": aero_hand_grasp_bottle_v2_force.BottleGraspV2Force,
     "AeroCanGraspV2Force": aero_hand_grasp_can_v2_force.CanGraspV2Force,
+    "OrcaHandPoseTrack": orca_hand_pose_tracking.OrcaHandPoseTrack,
+    "OrcaHandDexMVResidualPoseTrack": orca_hand_pose_tracking.OrcaHandDexMVResidualPoseTrack,
+    "OrcaCubeGrasp": orca_hand_grasp_cube.OrcaCubeGrasp,
+    "OrcaCubeGraspDexMVResidual": orca_hand_grasp_cube.OrcaCubeGraspDexMVResidual,
 }
 
 _cfgs = {
@@ -79,8 +87,14 @@ _cfgs = {
     "AeroCubeGraspV2ForceCoacd": aero_hand_grasp_cube_v2_force.default_config,
     "AeroCubeGraspV2ForceCoacdQbr": aero_hand_grasp_cube_v2_force.default_config_qbr,
     "AeroCubeGraspV2ForceCapsuleBottlePalmQbr": aero_hand_grasp_cube_v2_force.default_config_qbr,
+    "AeroCubeGraspV2ForceCapsuleBottlePalmQbrResidualPrior": aero_hand_grasp_cube_v2_force.default_config_residual_prior,
+    "AeroCubeGraspV2ForceCapsuleBottlePalmQbrResidualPriorAeroDirect": aero_hand_grasp_cube_v2_force.default_config_residual_prior_aero_direct,
     "AeroBottleGraspV2Force": aero_hand_grasp_bottle_v2_force.default_config,
     "AeroCanGraspV2Force": aero_hand_grasp_can_v2_force.default_config,
+    "OrcaHandPoseTrack": orca_hand_pose_tracking.default_config,
+    "OrcaHandDexMVResidualPoseTrack": orca_hand_pose_tracking.default_config_dexmv_prior,
+    "OrcaCubeGrasp": orca_hand_grasp_cube.default_config,
+    "OrcaCubeGraspDexMVResidual": orca_hand_grasp_cube.default_config_dexmv_residual,
 }
 
 _randomizer = {
@@ -96,6 +110,8 @@ _randomizer = {
     "AeroCubeGraspV2ForceCoacd": aero_hand_grasp_cube_v2_force.domain_randomize,
     "AeroCubeGraspV2ForceCoacdQbr": aero_hand_grasp_cube_v2_force.domain_randomize,
     "AeroCubeGraspV2ForceCapsuleBottlePalmQbr": aero_hand_grasp_cube_v2_force.domain_randomize,
+    "AeroCubeGraspV2ForceCapsuleBottlePalmQbrResidualPrior": aero_hand_grasp_cube_v2_force.domain_randomize,
+    "AeroCubeGraspV2ForceCapsuleBottlePalmQbrResidualPriorAeroDirect": aero_hand_grasp_cube_v2_force.domain_randomize,
     "AeroBottleGraspV2Force": aero_hand_grasp_bottle_v2_force.domain_randomize,
     "AeroCanGraspV2Force": aero_hand_grasp_can_v2_force.domain_randomize,
 }

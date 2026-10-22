@@ -38,6 +38,12 @@ def get_assets() -> Dict[str, bytes]:
       assets, consts.ROOT_PATH / "xmls" / "reorientation_cube_textures"
   )
   mjx_env.update_assets(assets, consts.ROOT_PATH / "xmls" / "assets")
+  hand_mesh_path = (
+      consts.ROOT_PATH.parents[5] / "handinformation" / "URDF" / "右" /
+      "qbr" / "meshes"
+  )
+  if hand_mesh_path.exists():
+    mjx_env.update_assets(assets, hand_mesh_path, "*.STL", recursive=True)
   return assets
 
 

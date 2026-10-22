@@ -5,7 +5,7 @@
        palmup:   euler="1.5708 0 0"      (手指朝上 → world +Z)
      ================================================================ -->
 <mujoco model="Lingxi_Hand_V2_Right_PalmUp">
-  <compiler angle="radian" meshdir="/home/ll/SRTP/Aero-Hand/handinformation/URDF/右/qbr/meshes/"/>
+  <compiler angle="radian"/>
 
   <option timestep="0.01" integrator="Euler" iterations="8" ls_iterations="10">
     <flag eulerdamp="disable"/>
