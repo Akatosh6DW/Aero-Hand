@@ -737,10 +737,18 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
 
   # ── step ─────────────────────────────────────────────────────────────────
 
-  def step(self, state: mjx_env.State, action: jax.Array) -> mjx_env.State:
+  def step(
+      self,
+      state: mjx_env.State,
+      action: jax.Array,
+      *,
+      reference_frame: jax.Array | None = None,
+      additional_cube_force: jax.Array | None = None,
+  ) -> mjx_env.State:
+    """Advance one control period with optional offline replay inputs."""
     action = self._stabilize_action(action)
     action_scale = jp.array(self._config.action_scale, dtype=jp.float32)
-    base_ctrl, action = self._apply_residual_prior(state, action)
+    base_ctrl, action = self._apply_residual_prior(state, action, reference_frame)
     motor_targets = jp.clip(
         base_ctrl + action * action_scale,
         self._ctrl_lowers,
@@ -816,7 +824,10 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
       flip_force = jp.where(flip_active, flip_force, jp.zeros(3))
 
     # 合并外力: xfrc_applied shape = (nbody, 6), 前3为力, 后3为力矩
-    total_force = self._clip_force_vector(ext_force + gravity_force + flip_force)
+    total_force = ext_force + gravity_force + flip_force
+    if additional_cube_force is not None:
+      total_force = total_force + additional_cube_force
+    total_force = self._clip_force_vector(total_force)
     xfrc = data.xfrc_applied.at[self._cube_body_id, :3].set(total_force)
     data = data.replace(xfrc_applied=xfrc)
 
@@ -961,6 +972,7 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
 
   def _apply_residual_prior(
       self, state: mjx_env.State, action: jax.Array,
+      reference_frame: jax.Array | None = None,
   ) -> tuple[jax.Array, jax.Array]:
     if not self._residual_prior_enabled:
       return self._default_ctrl, action
@@ -969,7 +981,7 @@ class CubeGraspV2Force(aero_hand_base.AeroHandEnv):
       prior_step = prior_step % self._residual_prior_len
     else:
       prior_step = jp.minimum(prior_step, self._residual_prior_len - 1)
-    prior_ctrl = self._residual_prior_ctrl[prior_step]
+    prior_ctrl = self._residual_prior_ctrl[prior_step] if reference_frame is None else reference_frame
     blend_alpha = jp.asarray(self._residual_prior_blend_alpha, dtype=jp.float32)
     base_ctrl = self._default_ctrl * (1.0 - blend_alpha) + prior_ctrl * blend_alpha
     residual_action = action * self._residual_prior_residual_scale

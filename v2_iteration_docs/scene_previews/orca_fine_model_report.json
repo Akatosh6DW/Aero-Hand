@@ -1,0 +1,44 @@
+{
+  "visual_geoms_added": 30,
+  "physics_arrays_match": true,
+  "source_model": "/home/ll/SRTP/DEXMV-PPO/artifacts/orca_collision_refit/O20_hic53_elliptic/cube.xml",
+  "mode": "render_only",
+  "model_sha256": "3bee2436762cb841d78666d54e6ed923f8d45b23641d90ddacffe99e4859097d",
+  "reference": "/home/ll/SRTP/DEXMV-PPO/artifacts/orca_cube_acquisition/E01_flex50_refinement/candidate_reference.npz",
+  "pose": "reset",
+  "reference_sha256": "a0aef5ab80560558b5b10347995ca236188e82be7c43191886d4f2c5fe8dcb2c",
+  "timestep": 0.005,
+  "cone": 1,
+  "gravity": [
+    0.0,
+    0.0,
+    -9.81
+  ],
+  "ctrl": [
+    -0.25,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    -0.12764205214925126,
+    0.6905678633176846,
+    0.8937499999999998,
+    -0.705398,
+    0.2288665343113603,
+    -0.3563319999999999,
+    0.17617812704828684
+  ],
+  "object_extents_m": [
+    0.053,
+    0.053,
+    0.053
+  ],
+  "physical_geoms": 71,
+  "note": "Static geometry acceptance; not a successful policy replay.",
+  "physics_parameters": "/home/ll/SRTP/DEXMV-PPO/Aero-Hand/v2_iteration_docs/scene_previews/orca_fine_physics_parameters.json"
+}
