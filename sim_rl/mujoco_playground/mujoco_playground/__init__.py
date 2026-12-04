@@ -18,7 +18,6 @@ from mujoco_playground._src import locomotion
 from mujoco_playground._src import manipulation
 from mujoco_playground._src import registry
 from mujoco_playground._src import wrapper
-from mujoco_playground._src import wrapper_torch
 # pylint: disable=g-importing-member
 from mujoco_playground._src.mjx_env import MjxEnv
 from mujoco_playground._src.mjx_env import render_array
@@ -39,3 +38,17 @@ __all__ = [
     "wrapper",
     "wrapper_torch",
 ]
+
+
+def __getattr__(name):
+  if name == "wrapper_torch":
+    # JAX environments do not need the optional PyTorch interop runtime.
+    from mujoco_playground._src import wrapper_torch  # pylint: disable=g-import-not-at-top
+
+    globals()[name] = wrapper_torch
+    return wrapper_torch
+  raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+  return sorted(set(globals()) | set(__all__))
